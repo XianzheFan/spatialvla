@@ -1,0 +1,200 @@
+# FIXME: import urchin before others, otherwise segfault, unknown reason
+from urchin import URDF, Collision, Sphere, Geometry # type: ignore
+
+import os
+if 'DEBUG_PORT' in os.environ:
+    import debugpy
+    debugpy.listen(int(os.environ['DEBUG_PORT']))
+    print(f'waiting for debugger to attach...')
+    debugpy.wait_for_client()
+
+import argparse
+arg_parser = argparse.ArgumentParser()
+arg_parser.add_argument("--port", type=str, required=True)
+arg_parser.add_argument("--batching-delay", type=float, default=80)
+arg_parser.add_argument("--batch-size", type=int, default=1)
+arg_parser.add_argument("--dataset-statistics", type=str, required=True)
+arg_parser.add_argument("--path", type=str, required=True)
+arg_parser.add_argument("--openloop", action="store_true")
+arg_parser.add_argument("--top_k", type=int, default=None)
+arg_parser.add_argument("--compile", action="store_true")
+
+
+import PIL
+import io
+import os
+from typing import List
+import zmq
+import pickle
+import time
+import numpy as np
+from tqdm import tqdm
+from vla_network.model.vla import VLAAgent
+from vla_network.dataset.prompt import COT_PROMPT
+from transformers import AutoModel, AutoProcessor
+import torch
+torch.autograd.set_grad_enabled(False)
+
+from gx_utils.logger import log
+
+
+def interpolate_delta_actions(delta_actions, n):
+    """
+    Interpolate m delta_actions to m*n delta_actions.
+
+    actions: list of actions, each action is (delta x, delta y, delta z, delta roll, delta pitch, delta yaw, gripper open/close).
+    """
+    import transforms3d as t3d
+    ret = []
+    for delta_action in delta_actions:
+        xyzs = 1 / n * np.array([delta_action[:3]]*n)
+        axangle_ax, axangle_angle = t3d.euler.euler2axangle(*delta_action[3:6])
+        eulers = [t3d.euler.axangle2euler(axangle_ax, axangle_angle / n)]*n
+        grippers = np.array([[0.]] * (n-1) + [[delta_action[-1]]])  # 0 for no change of gripper state
+        ret.extend(np.concatenate([xyzs, eulers, grippers], axis=-1))
+    return ret
+
+
+COT_PROMPT = lambda prompt: f"In: What action should the robot take to {prompt}?\nOut: "
+
+
+def batch_process(processor, model, batch: List[dict]):
+    input_batch = []
+    for sample in batch:
+        if sample.get('compressed', False):
+            for key in ['image_array', 'image_wrist_array']:
+                decompressed_image_array = []
+                for compressed_image in sample[key]:
+                    decompressed_image_array.append(np.array(PIL.Image.open(io.BytesIO(compressed_image))))
+                sample[key] = decompressed_image_array
+            if 'depth_array' in sample:
+                decompressed_depth_array = []
+                for compressed_depth in sample['depth_array']:
+                    decompressed_depth_array.append(np.array(PIL.Image.open(io.BytesIO(compressed_depth))).view(np.float32).squeeze(axis=-1))
+                sample['depth_array'] = decompressed_depth_array
+            sample['compressed'] = False
+    results = []
+    for sample in batch:
+        inputs = processor(images=[sample['image_array'][-1]], text=COT_PROMPT(sample['text']), unnorm_key=args.dataset_statistics, return_tensors="pt")
+        generation_outputs = model.predict_action(inputs)
+        actions = processor.decode_actions(generation_outputs, unnorm_key=args.dataset_statistics)
+        results.append(actions)
+    ret = []
+    for result, input_sample in zip(results, batch):
+        action = result['actions']
+        # Quantize last dimension of action to 0, 1 using 0.4, 0.6 as bin boundaries
+        last_dim = action[:, -1]
+        last_dim = np.where(last_dim < 0.4, -1, np.where(last_dim > 0.6, 1, 0))
+        action = np.concatenate([action[:, :-1], last_dim[:, None]], axis=-1)
+        action = interpolate_delta_actions(action, 3)
+        debug = {}
+        ret.append({
+            'result': action,
+            'env_id': input_sample['env_id'],
+            'debug': debug,
+        })
+    return ret
+
+
+def warmup(processor, model):
+    SAMPLES = [
+        {
+            'text': 'pick up elephant',
+            'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
+            'traj_metadata': None,
+            'env_id': 1,
+        },
+        {
+            'text': 'pick up toy large elephant',
+            'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
+            'traj_metadata': None,
+            'env_id': 2,
+        },
+        {
+            'text': 'pick up toy car',
+            'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
+            'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
+            'traj_metadata': None,
+            'env_id': 3,
+        },
+    ]
+    NUM_TESTS = 5
+    print('warming up...')
+    for i in tqdm(range(NUM_TESTS)):
+        ret = batch_process(processor, model, [SAMPLES[i%len(SAMPLES)]])
+    print('check the latency after warm up:')
+    for i in tqdm(range(NUM_TESTS)):
+        ret = batch_process(processor, model, [SAMPLES[i%len(SAMPLES)]])
+
+
+args = arg_parser.parse_args()
+
+
+def main():
+    processor = AutoProcessor.from_pretrained(args.path, trust_remote_code=True)
+    model = AutoModel.from_pretrained(args.path, trust_remote_code=True, torch_dtype=torch.bfloat16).eval().cuda()
+
+    warmup(processor, model)
+
+    context = zmq.Context()
+    socket = context.socket(zmq.ROUTER)
+    socket.bind(f"tcp://*:{args.port}")
+
+    requests = []
+    first_arrive_time = None
+
+    log.info('start serving')
+    while True:
+       # run inference if batch is ready
+        current_time = time.time() * 1000
+        if (len(requests) >= args.batch_size or 
+            ((first_arrive_time is not None) and 
+             (current_time - first_arrive_time > args.batching_delay) and 
+             len(requests) > 0)):
+            data_num = min(args.batch_size, len(requests))
+            client_ids, data_batch = zip(*requests[:data_num])
+
+            tbegin = time.time()
+            log.info(f'start processing {len(requests)} requests')
+            results = batch_process(processor, model, data_batch)
+            tend = time.time()
+            log.info(f'finished {len(requests)} requests in {tend - tbegin:.3f}s')
+
+            for client_id, result in zip(client_ids, results):
+                socket.send_multipart([
+                    client_id,
+                    b'',
+                    pickle.dumps({
+                        'info': 'success',
+                        'env_id': result['env_id'],
+                        'result': result['result'],
+                        'debug': result['debug'],
+                    })
+                ])
+
+            requests = requests[data_num:]
+            if len(requests) == 0:
+                first_arrive_time = None
+
+        # try getting new sample
+        try:
+            client_id, empty, data = socket.recv_multipart(zmq.DONTWAIT)
+            if len(requests) == 0:
+                first_arrive_time = time.time() * 1000
+
+            data = pickle.loads(data)
+            requests.append((client_id, data))
+        except zmq.Again:
+            pass
+
+
+if __name__ == "__main__":
+    main()

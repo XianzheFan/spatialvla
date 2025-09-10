@@ -212,9 +212,11 @@ def main():
 
     # 2. build datasets
     train_dataset, eval_dataset = build_datasets(
+        training_args,
         data_args,
         training_args.output_dir,
         vla_processor=None,
+        tokenizer=tokenizer,
     )
 
     # 3. build action tokenizer from current project
@@ -356,4 +358,8 @@ def main():
         trainer.save_state()
 
 if __name__ == "__main__":
+    import debugpy
+    import os
+    if "DEBUG_PORT" in os.environ:
+        debugpy.listen(int(os.environ["DEBUG_PORT"]))
     main()

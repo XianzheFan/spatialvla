@@ -172,26 +172,128 @@ class OpenXIterableDataset(IterableDataset):
                 break
 
 
+from vla_network.dataset.dataset import MixDataset
+from vla_network.config.define import AugImgConfig
+from vla_network.dataset.dataset import VLADataConfig, MixDatasetConfig, DataPreprocessor
+
+
+class RLDSIterableDataset(IterableDataset):
+    def __init__(self, vla_processor, tokenizer, training_args, use_raw_dataloader):
+        self.use_raw_dataloader = use_raw_dataloader
+        self.vla_processor = vla_processor
+        vla_data_config = VLADataConfig(
+            exp_name="spatialvla_"+training_args.run_name.split("/")[-1],
+            train_datasets=MixDatasetConfig(
+                datasets=["/mnt/afs/grasp-sim/data/deploy-data/stereo-depth-350w-2/graspsim_train", "/mnt/afs/grasp-sim/data/deploy-data/stereo-place-200w/graspsim_train"], datasets_type=["rlds", "rlds_v2"], datasets_weight=["1", "1"]
+            ),
+            tokenizer=tokenizer,
+            robot='epiclab_franka',
+            action_token_num=256,
+            img_steps=1,
+            img_key=["left", "right"],
+            image_size=None,
+            anything_prob=0.2,
+            proprio_len=2,
+            action_len=4,
+            action_rel_len=0,
+            dt_steps=3,
+            robot_rep="xyz_rpy",
+            goal_rep="xyz_rpy",
+            tokenizer_type="ratio_min_max_uniform",
+            tokenizer_ratio_limit=0.01,
+            count_num=10000,
+            trans_noise=0.01,
+            rot_noise=0.05,
+            aug_img_config=AugImgConfig(
+                brightness=0.2,
+                contrast=0.2,
+                saturation=0.2,
+                hue=0.05,
+            ),
+            brightness_img="left",
+            brightness_threshold=50,
+            crop_mode=dict(),
+            use_bbox=0,
+        )
+        self.mix_dataset = MixDataset.init_mix(vla_data_config, vla_data_config.train_datasets, train=True, inference=False, setup=True)
+        self.ds_stats_pc = {
+            "stereo_vla": {
+                "proprio": {
+                    "mean": [0.],
+                    "std": [0.],
+                    "q01": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.min_proprio.tolist(),
+                    "q99": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.max_proprio.tolist(),
+                    "min": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.min_proprio.tolist(),
+                    "max": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.max_proprio.tolist(),
+                },
+                "action": {
+                    "mean": [0.],
+                    "std": [0.],
+                    "q01": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.min_action.tolist(),
+                    "q99": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.max_action.tolist(),
+                    "min": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.min_action.tolist(),
+                    "max": self.mix_dataset.datasets[0].preprocessor.robot_tokenizer.max_action.tolist(),
+                },
+            }
+        }
+
+    def __len__(self):
+        return int(1e7)
+
+    def __iter__(self):
+        preprocessor: DataPreprocessor = self.mix_dataset.datasets[0].preprocessor
+        while True:
+            sample = self.mix_dataset.load_raw()
+            trans_dic = preprocessor.transform_input(sample, aug=True)
+            ret = self.vla_processor(
+                text=sample.instruction,
+                images=sample.images["left"][-1],
+                suffix_actions=trans_dic["action"],
+                return_tensors="pt",
+                padding=False,
+                max_length=1000,
+                truncation=True,
+                do_normalize=False,
+            )
+            yield dict(
+                input_ids=ret["input_ids"][0],
+                labels=ret["labels"][0],
+                token_type_ids=ret["token_type_ids"][0],
+                attention_mask=ret["attention_mask"][0],
+                pixel_values=ret["pixel_values"],
+                intrinsic=torch.tensor(sample.info["intrinsics"]["left"]),
+                actions=trans_dic["action"],
+            )
+
+
 def build_datasets(
+    training_args,
     data_args,
     output_dir,  # NOTE: from training_args.output_dir
     vla_processor=None,
+    tokenizer=None,
 ) -> IterableDataset:
-    train_dataset = OpenXIterableDataset(
-        data_args.data_root_dir,
-        output_dir,
-        data_args.data_mix,
-        is_train=True,
-        max_length=data_args.max_seq_length,
-        shuffle_buffer_size=data_args.shuffle_buffer_size,
-        tsfm_thread_muti=data_args.tsfm_thread_muti,
-        read_thread_muti=data_args.read_thread_muti,
-        obs_backward_steps=data_args.obs_backward_steps,
-        obs_backward_delta=data_args.obs_backward_delta,
-        action_forward_steps=data_args.action_forward_steps,
-        use_raw_dataloader=data_args.use_raw_dataloader,
-        fix_raw_length=data_args.fix_raw_length,
-        vla_processor=vla_processor,
-    )
+    if False:
+        train_dataset = OpenXIterableDataset(
+            data_args.data_root_dir,
+            output_dir,
+            data_args.data_mix,
+            is_train=True,
+            max_length=data_args.max_seq_length,
+            shuffle_buffer_size=data_args.shuffle_buffer_size,
+            tsfm_thread_muti=data_args.tsfm_thread_muti,
+            read_thread_muti=data_args.read_thread_muti,
+            obs_backward_steps=data_args.obs_backward_steps,
+            obs_backward_delta=data_args.obs_backward_delta,
+            action_forward_steps=data_args.action_forward_steps,
+            use_raw_dataloader=data_args.use_raw_dataloader,
+            fix_raw_length=data_args.fix_raw_length,
+            vla_processor=vla_processor,
+        )
+    else:
+        train_dataset = RLDSIterableDataset(
+            vla_processor, tokenizer, training_args,
+            use_raw_dataloader=data_args.use_raw_dataloader,
+        )
     eval_dataset = None
     return train_dataset, eval_dataset

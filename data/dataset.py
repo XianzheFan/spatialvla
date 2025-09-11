@@ -176,6 +176,42 @@ from vla_network.dataset.dataset import MixDataset
 from vla_network.config.define import AugImgConfig
 from vla_network.dataset.dataset import VLADataConfig, MixDatasetConfig, DataPreprocessor
 
+import numpy as np
+
+
+def normalize(
+    data, stats, normalization_type: NormalizationType
+):
+    if normalization_type == NormalizationType.NORMAL:
+        mask = stats.get(
+            "mask", np.ones_like(stats["mean"], dtype=bool)
+        )
+        ret = np.where(mask, (data - stats["mean"]) / (stats["std"] + 1e-8), data)
+        return ret
+
+    elif normalization_type in [NormalizationType.BOUNDS, NormalizationType.BOUNDS_Q99]:
+        if normalization_type == NormalizationType.BOUNDS:
+            low = stats["min"]
+            high = stats["max"]
+        elif normalization_type == NormalizationType.BOUNDS_Q99:
+            low = stats["q01"]
+            high = stats["q99"]
+        mask = stats.get(
+            "mask", np.ones_like(stats["min"], dtype=bool)
+        )
+        ret = np.where(
+            mask,
+            np.clip(2 * (data - low) / (high - low + 1e-8) - 1, -1, 1),
+            data
+        )
+
+        # Note (Moo Jin): Map unused action dimensions (i.e., dimensions where min == max) to all 0s.
+        zeros_mask = stats["min"] == stats["max"]
+        ret = np.where(zeros_mask, 0., ret)
+        return ret
+
+    raise ValueError(f"Unknown Normalization Type {normalization_type}")
+
 
 class RLDSIterableDataset(IterableDataset):
     def __init__(self, vla_processor, tokenizer, training_args, use_raw_dataloader):
@@ -236,6 +272,14 @@ class RLDSIterableDataset(IterableDataset):
                 },
             }
         }
+        def dict_to_numpy(d):
+            if isinstance(d, dict):
+                return {k: dict_to_numpy(v) for k, v in d.items()}
+            elif isinstance(d, list):
+                return np.array(d)
+            else:
+                return d
+        self.ds_stats_pc_np = dict_to_numpy(self.ds_stats_pc)
 
     def __len__(self):
         return int(1e7)
@@ -248,7 +292,7 @@ class RLDSIterableDataset(IterableDataset):
             ret = self.vla_processor(
                 text=sample.instruction,
                 images=sample.images["left"][-1],
-                suffix_actions=trans_dic["action"],
+                suffix_actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
                 return_tensors="pt",
                 padding=False,
                 max_length=1000,
@@ -262,7 +306,7 @@ class RLDSIterableDataset(IterableDataset):
                 attention_mask=ret["attention_mask"][0],
                 pixel_values=ret["pixel_values"],
                 intrinsic=torch.tensor(sample.info["intrinsics"]["left"]),
-                actions=trans_dic["action"],
+                actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
             )
 
 

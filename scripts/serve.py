@@ -75,7 +75,10 @@ def batch_process(processor, model, batch: List[dict]):
             sample['compressed'] = False
     results = []
     for sample in batch:
-        inputs = processor(images=[sample['image_array'][-1]], text=COT_PROMPT(sample['text']), unnorm_key=args.dataset_statistics, return_tensors="pt")
+        inputs = processor(images=[sample['image_wrist_array'][-1]], text=COT_PROMPT(sample['text']), unnorm_key=args.dataset_statistics, return_tensors="pt")
+        inputs['intrinsic'] = torch.tensor([[259.5555,   0.0000, 128.0000],
+            [  0.0000, 259.5555, 128.0000],
+            [  0.0000,   0.0000,   1.0000]])
         generation_outputs = model.predict_action(inputs)
         actions = processor.decode_actions(generation_outputs, unnorm_key=args.dataset_statistics)
         results.append(actions)

@@ -87,7 +87,7 @@ def batch_process(processor, model, batch: List[dict]):
         action = result['actions']
         # Quantize last dimension of action to 0, 1 using 0.4, 0.6 as bin boundaries
         last_dim = action[:, -1]
-        last_dim = np.where(last_dim < 0.4, -1, np.where(last_dim > 0.6, 1, 0))
+        last_dim = np.where(last_dim < 0.6, -1, np.where(last_dim > 0.6, 1, 0))
         action = np.concatenate([action[:, :-1], last_dim[:, None]], axis=-1)
         action = interpolate_delta_actions(action, 3)
         debug = {}

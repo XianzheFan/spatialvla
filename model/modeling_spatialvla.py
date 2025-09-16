@@ -305,7 +305,7 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
                 causal_mask[:, :, :, :mask_length] = causal_mask[:, :, :, :mask_length].masked_fill(token_type_ids[:, None, None, :].to(causal_mask.device) == 0, 0)
         return causal_mask
 
-    def get_image_features(self, pixel_values: torch.FloatTensor, intrinsic: torch.FloatTensor):
+    def get_image_features(self, pixel_values: torch.FloatTensor, intrinsic: torch.FloatTensor, depths: torch.FloatTensor):
         siglip_pixel_values = TF.normalize(pixel_values, mean=SIGLIP_MEAN, std=SIGLIP_STD)
         image_outputs = self.vision_tower(siglip_pixel_values)
 
@@ -314,7 +314,8 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
             zoe_pixel_values, ph, pw = process_zoe(pixel_values, pad_mode="reflect")
             with torch.no_grad():
                 pvh, pvw = pixel_values.shape[-2:]
-                depth = self.vision_zoe_model(pixel_values=zoe_pixel_values).predicted_depth
+                # depth = self.vision_zoe_model(pixel_values=zoe_pixel_values).predicted_depth
+                depth = depths
                 depth = F.interpolate(
                     depth.unsqueeze(1),
                     size=(pvh+2*ph, pvw+2*pw),
@@ -350,6 +351,7 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
         num_logits_to_keep: int = 0,
+        depths: Optional[torch.FloatTensor] = None,
     ) -> Union[Tuple, SpatialVLACausalLMOutputWithPast]:
 
         output_attentions = output_attentions or self.config.output_attentions
@@ -373,7 +375,7 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
 
         # merge
         if pixel_values is not None:
-            image_features = self.get_image_features(pixel_values, intrinsic)
+            image_features = self.get_image_features(pixel_values, intrinsic, depths)
             special_image_mask = (input_ids == self.config.image_token_index).unsqueeze(-1)
             special_image_mask = special_image_mask.expand_as(inputs_embeds).to(inputs_embeds.device)
             if inputs_embeds[special_image_mask].numel() != image_features.numel():

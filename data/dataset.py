@@ -237,7 +237,7 @@ class RLDSIterableDataset(IterableDataset):
             goal_rep="xyz_rpy",
             tokenizer_type="ratio_min_max_uniform",
             tokenizer_ratio_limit=0.01,
-            count_num=10000,
+            count_num=10000 if "DEBUG_PORT" not in os.environ else 100,
             trans_noise=0.01,
             rot_noise=0.05,
             aug_img_config=AugImgConfig(
@@ -307,6 +307,7 @@ class RLDSIterableDataset(IterableDataset):
                 pixel_values=ret["pixel_values"],
                 intrinsic=torch.tensor(sample.info["intrinsics"]["left"]),
                 actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
+                depths=sample.pcs["left"][-1],
             )
 
 

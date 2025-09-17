@@ -316,12 +316,14 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
                 pvh, pvw = pixel_values.shape[-2:]
                 # depth = self.vision_zoe_model(pixel_values=zoe_pixel_values).predicted_depth
                 depth = depths
+                depth = torch.clamp(depth, min=0.1, max=5.0)
                 depth = F.interpolate(
                     depth.unsqueeze(1),
                     size=(pvh+2*ph, pvw+2*pw),
                     mode="bicubic",
                     align_corners=True,
                 )[..., ph:-ph, pw:-pw]
+                depth = torch.clamp(depth, min=0.1, max=5.0)
                 xyz = self.backproject_patch(
                     intrinsic, depth, patch_size=self.config.vision_config.patch_size, reso=self.config.ego3d_patch_reso
                 )  # (b, n, 3*4)

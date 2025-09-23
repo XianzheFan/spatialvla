@@ -1,6 +1,7 @@
 set -x
 
-DEBUG=true
+DEBUG=false
+NUM_WORKERS=0
 if [ "$DEBUG" = true ]; then
   GPUS=1
   GPUS_PER_NODE=1
@@ -19,6 +20,8 @@ PER_DEVICE_BATCH_SIZE=${PER_DEVICE_BATCH_SIZE:-32}
 BATCH_SIZE=${BATCH_SIZE:-$((GPUS * PER_DEVICE_BATCH_SIZE))}
 GRADIENT_ACC=$((BATCH_SIZE / PER_DEVICE_BATCH_SIZE / GPUS))
 
+echo per device batch size: $PER_DEVICE_BATCH_SIZE
+
 mixture=bridge_orig
 mixture=${mixture:-oxe_magic_soup_plus}
 NUM_WORKERS=${NUM_WORKERS:-1}
@@ -26,7 +29,7 @@ shuffle_buffer_size=${shuffle_buffer_size:-8192} # large buffer for better shuff
 
 lr=2e-5
 epoch=50
-save_steps=${save_steps:-10000}
+save_steps=${save_steps:-2500}
 
 cur_time=$(date "+%H-%M-%S")
 date_dir=$(date "+%Y-%m-%d")
@@ -70,7 +73,7 @@ torchrun $TORCH_RUN_ARGS \
   --gradient_accumulation_steps ${GRADIENT_ACC} \
   --save_strategy steps \
   --save_steps ${save_steps} \
-  --save_total_limit 3 \
+  --save_total_limit 10 \
   --learning_rate ${lr} \
   --weight_decay 0.0 \
   --warmup_ratio 0.005 \

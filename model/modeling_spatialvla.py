@@ -483,6 +483,7 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
             causal_mask = self._update_causal_mask(attention_mask, token_type_ids, past_key_values, cache_position, input_ids, inputs_embeds, is_training)
             model_inputs["attention_mask"] = causal_mask
         model_inputs["intrinsic"] = intrinsic
+        model_inputs["depths"] = kwargs["depths"]
         return model_inputs
 
     @torch.no_grad()

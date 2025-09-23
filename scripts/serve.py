@@ -58,6 +58,13 @@ def interpolate_delta_actions(delta_actions, n):
 COT_PROMPT = lambda prompt: f"In: What action should the robot take to {prompt}?\nOut: "
 
 
+import zmq
+addr = os.environ['STEREO_ZMQ_SERVER_ADDRESS']
+zmq_context = zmq.Context()
+zmq_socket = zmq_context.socket(zmq.REQ)
+zmq_socket.connect(addr)
+
+
 def batch_process(processor, model, batch: List[dict]):
     input_batch = []
     for sample in batch:
@@ -79,6 +86,35 @@ def batch_process(processor, model, batch: List[dict]):
         inputs['intrinsic'] = torch.tensor([[259.5555,   0.0000, 128.0000],
             [  0.0000, 259.5555, 128.0000],
             [  0.0000,   0.0000,   1.0000]])
+
+        # TODO: add foundation stereo
+        zmq_socket.send_pyobj({
+            'left': [sample['image_wrist_array'][-1]],
+            'right': [sample['image_array'][-1]],
+        })
+        disp = zmq_socket.recv_pyobj()['disparity'][0]
+
+        yy,xx = np.meshgrid(np.arange(disp.shape[0]), np.arange(disp.shape[1]), indexing='ij')
+        us_right = xx-disp
+        invalid = us_right<0
+        disp[invalid] = np.inf
+
+        K = inputs['intrinsic']
+        baseline = 0.06332
+        depth = K[0,0]*baseline/disp
+
+        print(depth.shape)
+        inputs["depths"] = depth.unsqueeze(0)
+
+        import matplotlib.pyplot as plt
+        from datetime import datetime
+        plt.imshow(depth, cmap='gray') # 'gray' colormap is often suitable for depth
+        plt.colorbar(label='Depth Value') # Add a colorbar for depth interpretation
+        plt.title('Depth Image')
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        plt.savefig(f'tmp/depth_visualization_{timestamp}.png')
+        plt.close()
+
         generation_outputs = model.predict_action(inputs)
         actions = processor.decode_actions(generation_outputs, unnorm_key=args.dataset_statistics)
         results.append(actions)

@@ -174,3 +174,4 @@ huggingface/tmp
 pretrained
 
 tmp/
+wandb/

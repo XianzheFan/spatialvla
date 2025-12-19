@@ -37,6 +37,11 @@ date_dir=$(date "+%Y-%m-%d")
 # resume training from ckpt
 model_name_or_path=IPEC-COMMUNITY/spatialvla-4b-224-pt
 note=$(basename $model_name_or_path)_lr${lr}_bs${PER_DEVICE_BATCH_SIZE}_node$((GPUS / GPUS_PER_NODE))_gpu${GPUS}
+
+export WANDB_PROJECT="spatialvla_finetune"
+export WANDB_RUN_NAME="${note}_${cur_time}"
+export WANDB_WATCH="false"
+
 OUTPUT_DIR=${resume_path:-outputs/spatialvla_4b_finetune/$date_dir/${cur_time}_${mixture}_${note}}
 mkdir -p $OUTPUT_DIR
 
@@ -82,5 +87,6 @@ torchrun $TORCH_RUN_ARGS \
   --do_train True \
   --grad_checkpoint True \
   --deepspeed scripts/zero1.json \
-  --report_to tensorboard \
+  --report_to wandb \
+  --run_name ${note} \
   --log_level warning

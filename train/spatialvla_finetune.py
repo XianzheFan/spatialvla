@@ -194,17 +194,17 @@ def main():
     set_seed(training_args.seed)
 
     # 1. initializing models and load tokenizer
-    _processor = SpatialVLAProcessor.from_pretrained(model_args.model_name_or_path, local_files_only=True)
+    _processor = SpatialVLAProcessor.from_pretrained(model_args.model_name_or_path, local_files_only=False)
     tokenizer = _processor.tokenizer
     torch_dtype = torch.bfloat16 if training_args.bf16 else torch.float32
     
     logger.info("Loading SpatialVLA Model...")
-    config = SpatialVLAConfig.from_pretrained(model_args.model_name_or_path, torch_dtype=torch_dtype, local_files_only=True)
+    config = SpatialVLAConfig.from_pretrained(model_args.model_name_or_path, torch_dtype=torch_dtype, local_files_only=False)
     model = SpatialVLAForConditionalGeneration.from_pretrained(
         model_args.model_name_or_path,
         config=config,
         torch_dtype=torch_dtype,
-        local_files_only=True
+        local_files_only=False
     )
     if model_args.flash_attn:
         model.language_model.config._attn_implementation = model.config.text_config._attn_implementation_internal = "flash_attention_2"

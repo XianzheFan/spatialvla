@@ -316,6 +316,8 @@ class SpatialVLAForConditionalGeneration(SpatialVLAPreTrainedModel, GenerationMi
                 pvh, pvw = pixel_values.shape[-2:]
                 # depth = self.vision_zoe_model(pixel_values=zoe_pixel_values).predicted_depth
                 depth = depths
+                if depth.dim() == 4 and depth.shape[-1] == 1:
+                    depth = depth.squeeze(-1)
                 depth = torch.clamp(depth, min=0.1, max=5.0)
                 depth = F.interpolate(
                     depth.unsqueeze(1),

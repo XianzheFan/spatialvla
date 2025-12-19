@@ -220,13 +220,13 @@ class RLDSIterableDataset(IterableDataset):
         vla_data_config = VLADataConfig(
             exp_name="spatialvla_"+training_args.run_name.split("/")[-1],
             train_datasets=MixDatasetConfig(
-                datasets=["/mnt/afs/grasp-sim/data/deploy-data/stereo-depth-350w-2/graspsim_train", "/mnt/afs/grasp-sim/data/deploy-data/stereo-place-200w/graspsim_train"], datasets_type=["rlds", "rlds_v2"], datasets_weight=["1", "1"]
+                datasets=["/mnt/project/simvla/data/deploy-data/depth-15cat-80w/graspsim_train"], datasets_type=["rlds"], datasets_weight=["1"]
             ),
             tokenizer=tokenizer,
             robot='epiclab_franka',
             action_token_num=256,
             img_steps=1,
-            img_key=["left", "right"],
+            img_key=["side", "front"],
             image_size=None,
             anything_prob=0.2,
             proprio_len=2,
@@ -246,10 +246,11 @@ class RLDSIterableDataset(IterableDataset):
                 saturation=0.2,
                 hue=0.05,
             ),
-            brightness_img="left",
+            brightness_img="side",
             brightness_threshold=50,
             crop_mode=dict(),
             use_bbox=0,
+            use_depth=1,
         )
         self.mix_dataset = MixDataset.init_mix(vla_data_config, vla_data_config.train_datasets, train=True, inference=False, setup=True)
         self.ds_stats_pc = {
@@ -291,7 +292,7 @@ class RLDSIterableDataset(IterableDataset):
             trans_dic = preprocessor.transform_input(sample, aug=True)
             ret = self.vla_processor(
                 text=sample.instruction,
-                images=sample.images["left"][-1],
+                images=sample.images["side"][-1],
                 suffix_actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
                 return_tensors="pt",
                 padding=False,
@@ -305,9 +306,13 @@ class RLDSIterableDataset(IterableDataset):
                 token_type_ids=ret["token_type_ids"][0],
                 attention_mask=ret["attention_mask"][0],
                 pixel_values=ret["pixel_values"],
-                intrinsic=torch.tensor(sample.info["intrinsics"]["left"]),
+                intrinsic = torch.tensor([
+                    [322.6666666666667, 0.0,               128.0],
+                    [0.0,               322.6666666666667, 128.0],
+                    [0.0,               0.0,               1.0  ]
+                ], dtype=torch.float32),
                 actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
-                depths=sample.pcs["left"][-1],
+                depths=sample.depths["side"][-1],
             )
 
 

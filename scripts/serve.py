@@ -87,10 +87,9 @@ def batch_process(processor, model, batch: List[dict]):
             [  0.0000, 259.5555, 128.0000],
             [  0.0000,   0.0000,   1.0000]])
 
-        # TODO: add foundation stereo
         zmq_socket.send_pyobj({
-            'left': [sample['image_wrist_array'][-1]],
-            'right': [sample['image_array'][-1]],
+            'side': [sample['image_wrist_array'][-1]],
+            'front': [sample['image_array'][-1]],
         })
         disp = zmq_socket.recv_pyobj()['disparity'][0]
 

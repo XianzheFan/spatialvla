@@ -220,7 +220,7 @@ class RLDSIterableDataset(IterableDataset):
         vla_data_config = VLADataConfig(
             exp_name="spatialvla_"+training_args.run_name.split("/")[-1],
             train_datasets=MixDatasetConfig(
-                datasets=["/mnt/project/simvla/data/deploy-data/depth-15cat-80w/graspsim_train"], datasets_type=["rlds"], datasets_weight=["1"]
+                datasets=["/mnt/project/simvla/data/render/master-a7cf2aea6e07c90a000d26b3a1ab3bcc5a6fda5a"], datasets_type=["rlds"], datasets_weight=["1"]
             ),
             tokenizer=tokenizer,
             robot='epiclab_franka',
@@ -246,7 +246,7 @@ class RLDSIterableDataset(IterableDataset):
                 saturation=0.2,
                 hue=0.05,
             ),
-            brightness_img="side",
+            brightness_img="front",
             brightness_threshold=50,
             crop_mode=dict(),
             use_bbox=0,
@@ -292,7 +292,7 @@ class RLDSIterableDataset(IterableDataset):
             trans_dic = preprocessor.transform_input(sample, aug=True)
             ret = self.vla_processor(
                 text=sample.instruction,
-                images=sample.images["side"][-1],
+                images=sample.images["front"][-1],
                 suffix_actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
                 return_tensors="pt",
                 padding=False,
@@ -312,7 +312,7 @@ class RLDSIterableDataset(IterableDataset):
                     [0.0,               0.0,               1.0  ]
                 ], dtype=torch.float32),
                 actions=normalize(trans_dic["action"], self.ds_stats_pc_np["stereo_vla"]["action"], NormalizationType.BOUNDS_Q99),
-                depths=sample.depths["side"][-1],
+                depths=sample.depths["front"][-1],
             )
 
 

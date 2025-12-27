@@ -220,7 +220,7 @@ class RLDSIterableDataset(IterableDataset):
         vla_data_config = VLADataConfig(
             exp_name="spatialvla_"+training_args.run_name.split("/")[-1],
             train_datasets=MixDatasetConfig(
-                datasets=["/mnt/project/simvla/data/render/master-a7cf2aea6e07c90a000d26b3a1ab3bcc5a6fda5a"], datasets_type=["rlds"], datasets_weight=["1"]
+                datasets=["/mnt/project/simvla/data/deploy-data/front-depth-side-290cat-200w/graspsim_train"], datasets_type=["rlds"], datasets_weight=["1"]
             ),
             tokenizer=tokenizer,
             robot='epiclab_franka',

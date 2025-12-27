@@ -55,10 +55,18 @@ cp $(realpath "$0") ${OUTPUT_DIR}
 export LAUNCHER="pytorch"
 TORCH_RUN_ARGS=${TORCH_RUN_ARGS:-"--nnodes $NODES --nproc-per-node $GPUS_PER_NODE --master_addr $MASTER_ADDR --master_port $MASTER_PORT"}
 
+RESUME_ARGS=""
+if [ ! -z "${RESUME_FROM}" ]; then
+  echo "Resuming from checkpoint: ${RESUME_FROM}"
+  RESUME_ARGS="--resume_from_checkpoint ${RESUME_FROM}"
+  OUTPUT_DIR=$(dirname $(dirname ${RESUME_FROM}))
+fi
+
 torchrun $TORCH_RUN_ARGS \
   train/spatialvla_finetune.py \
   --model_name_or_path ${model_name_or_path} \
   ${ADAPT_ARGS} \
+  ${RESUME_ARGS} \
   --ignore_data_skip True \
   --data_root_dir /oss/vla_ptm_hwfile/DATA/open_x_embodiment_converted \
   --data_mix ${mixture} \

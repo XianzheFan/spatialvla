@@ -13,7 +13,7 @@ arg_parser = argparse.ArgumentParser()
 arg_parser.add_argument("--port", type=str, required=True)
 arg_parser.add_argument("--batching-delay", type=float, default=80)
 arg_parser.add_argument("--batch-size", type=int, default=1)
-arg_parser.add_argument("--dataset-statistics", type=str, required=True)
+# arg_parser.add_argument("--dataset-statistics", type=str, required=True)
 arg_parser.add_argument("--path", type=str, required=True)
 arg_parser.add_argument("--openloop", action="store_true")
 arg_parser.add_argument("--top_k", type=int, default=None)
@@ -38,6 +38,25 @@ torch.autograd.set_grad_enabled(False)
 from gx_utils.logger import log
 
 
+def decode_depth_png_f32_rgba(png_bytes: bytes, expected_shape=None) -> np.ndarray:
+    import PIL.Image
+    img = PIL.Image.open(io.BytesIO(png_bytes))
+    rgba = np.array(img, dtype=np.uint8)  # (H,W,4), uint8
+    h, w = rgba.shape[:2]
+
+    depth = np.ascontiguousarray(rgba).view('<f4').reshape(h, w)  # (H,W) float32
+
+    if expected_shape is not None:
+        eh, ew, ec = expected_shape
+        assert (eh, ew) == (h, w), f"depth shape mismatch: got {(h,w)}, expected {(eh,ew)}"
+        if ec == 1:
+            depth = depth[..., None]  # (H,W,1)
+    else:
+        depth = depth[..., None]
+
+    return depth
+
+
 def interpolate_delta_actions(delta_actions, n):
     """
     Interpolate m delta_actions to m*n delta_actions.
@@ -58,12 +77,11 @@ def interpolate_delta_actions(delta_actions, n):
 COT_PROMPT = lambda prompt: f"In: What action should the robot take to {prompt}?\nOut: "
 
 
-import zmq
-addr = os.environ['STEREO_ZMQ_SERVER_ADDRESS']
-zmq_context = zmq.Context()
-zmq_socket = zmq_context.socket(zmq.REQ)
-zmq_socket.connect(addr)
-
+# import zmq
+# addr = os.environ['STEREO_ZMQ_SERVER_ADDRESS']
+# zmq_context = zmq.Context()
+# zmq_socket = zmq_context.socket(zmq.REQ)
+# zmq_socket.connect(addr)
 
 def batch_process(processor, model, batch: List[dict]):
     input_batch = []
@@ -74,40 +92,66 @@ def batch_process(processor, model, batch: List[dict]):
                 for compressed_image in sample[key]:
                     decompressed_image_array.append(np.array(PIL.Image.open(io.BytesIO(compressed_image))))
                 sample[key] = decompressed_image_array
-            if 'depth_array' in sample:
-                decompressed_depth_array = []
-                for compressed_depth in sample['depth_array']:
-                    decompressed_depth_array.append(np.array(PIL.Image.open(io.BytesIO(compressed_depth))).view(np.float32).squeeze(axis=-1))
-                sample['depth_array'] = decompressed_depth_array
+            depth_encoding = 'png_f32_rgba'
+            depth_shape = tuple((256, 256, 1))
+            for key in ['depth_array', 'depth_wrist_array']:
+                if key in sample:
+                    decompressed_depth_array = []
+                    for compressed_depth in sample[key]:
+                        if depth_encoding == 'png_f32_rgba':
+                            depth = decode_depth_png_f32_rgba(compressed_depth, expected_shape=depth_shape)
+                            decompressed_depth_array.append(depth)
+                        else:
+                            img = PIL.Image.open(io.BytesIO(compressed_depth))
+                            arr = np.array(img)
+                            if arr.dtype != np.float32:
+                                arr = arr.astype(np.float32) / 255.0
+                            decompressed_depth_array.append(arr.reshape(img.height, img.width, 1))
+                    sample[key] = decompressed_depth_array
             sample['compressed'] = False
+            
+            default_depth_shape = (256, 256, 1)
+            if 'depth_array' not in sample:
+                log.warn("'depth_array' not in sample, using default zeros.")
+                sample['depth_array'] = [np.zeros(default_depth_shape, dtype=np.float32)]
+            if 'depth_wrist_array' not in sample:
+                log.warn("'depth_wrist_array' not in sample, using default zeros.")
+                sample['depth_wrist_array'] = [np.zeros(default_depth_shape, dtype=np.float32)]
     results = []
     for sample in batch:
-        inputs = processor(images=[sample['image_wrist_array'][-1]], text=COT_PROMPT(sample['text']), unnorm_key=args.dataset_statistics, return_tensors="pt")
-        inputs['intrinsic'] = torch.tensor([[259.5555,   0.0000, 128.0000],
-            [  0.0000, 259.5555, 128.0000],
+        inputs = processor(images=[sample['image_array'][-1]], text=sample['text'], unnorm_key="stereo_vla", return_tensors="pt")
+        # inputs = processor(images=[sample['image_wrist_array'][-1]], text=COT_PROMPT(sample['text']), unnorm_key=args.dataset_statistics, return_tensors="pt")
+        # inputs['intrinsic'] = torch.tensor([[259.5555,   0.0000, 128.0000],
+        #     [  0.0000, 259.5555, 128.0000],
+        #     [  0.0000,   0.0000,   1.0000]])
+        inputs['intrinsic'] = torch.tensor([[322.6666666666667,   0.0000, 128.0000],
+            [  0.0000, 322.6666666666667, 128.0000],
             [  0.0000,   0.0000,   1.0000]])
 
-        zmq_socket.send_pyobj({
-            'side': [sample['image_wrist_array'][-1]],
-            'front': [sample['image_array'][-1]],
-        })
-        disp = zmq_socket.recv_pyobj()['disparity'][0]
+        # zmq_socket.send_pyobj({
+        #     'side': [sample['image_wrist_array'][-1]],
+        #     'front': [sample['image_array'][-1]],
+        # })
+        # disp = zmq_socket.recv_pyobj()['disparity'][0]
 
-        yy,xx = np.meshgrid(np.arange(disp.shape[0]), np.arange(disp.shape[1]), indexing='ij')
-        us_right = xx-disp
-        invalid = us_right<0
-        disp[invalid] = np.inf
+        # yy,xx = np.meshgrid(np.arange(disp.shape[0]), np.arange(disp.shape[1]), indexing='ij')
+        # us_right = xx-disp
+        # invalid = us_right<0
+        # disp[invalid] = np.inf
 
-        K = inputs['intrinsic']
-        baseline = 0.06332
-        depth = K[0,0]*baseline/disp
+        # K = inputs['intrinsic']
+        # baseline = 0.06332
+        # depth = K[0,0]*baseline/disp
+        depth_np = sample["depth_array"][-1]
+        device = next(model.parameters()).device
+        model_dtype = next(model.parameters()).dtype
 
-        print(depth.shape)
-        inputs["depths"] = depth.unsqueeze(0)
+        inputs["depths"] = torch.from_numpy(depth_np).to(device=device, dtype=model_dtype).unsqueeze(0)
+        # inputs["depths"] = depth.unsqueeze(0)
 
         import matplotlib.pyplot as plt
         from datetime import datetime
-        plt.imshow(depth, cmap='gray') # 'gray' colormap is often suitable for depth
+        plt.imshow(depth_np, cmap='gray') # 'gray' colormap is often suitable for depth
         plt.colorbar(label='Depth Value') # Add a colorbar for depth interpretation
         plt.title('Depth Image')
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -115,7 +159,7 @@ def batch_process(processor, model, batch: List[dict]):
         plt.close()
 
         generation_outputs = model.predict_action(inputs)
-        actions = processor.decode_actions(generation_outputs, unnorm_key=args.dataset_statistics)
+        actions = processor.decode_actions(generation_outputs, unnorm_key="stereo_vla")
         results.append(actions)
     ret = []
     for result, input_sample in zip(results, batch):
@@ -141,6 +185,7 @@ def warmup(processor, model):
             'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'depth_wrist_array': [np.zeros((256, 256, 1), dtype=np.float32)],
             'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
             'traj_metadata': None,
             'env_id': 1,
@@ -150,6 +195,7 @@ def warmup(processor, model):
             'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'depth_wrist_array': [np.zeros((256, 256, 1), dtype=np.float32)],
             'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
             'traj_metadata': None,
             'env_id': 2,
@@ -159,6 +205,7 @@ def warmup(processor, model):
             'image_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'image_wrist_array': [np.zeros((256, 256, 3), dtype=np.uint8)],
             'depth_array': [np.zeros((256, 256, 1), dtype=np.float32)],
+            'depth_wrist_array': [np.zeros((256, 256, 1), dtype=np.float32)],
             'proprio_array': [np.concatenate([np.zeros((6,), dtype=np.float32), np.ones((1,), dtype=np.float32)])]*4,
             'traj_metadata': None,
             'env_id': 3,

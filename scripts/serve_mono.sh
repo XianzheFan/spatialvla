@@ -3,8 +3,10 @@ export https_proxy=http://'galbot:sK0aZ5bZ9v'@10.119.176.202:3128
 apt update
 apt install -y libgl1
 
+# MODEL_NAME=2026-01-01/12-54-04_bridge_orig_spatialvla-4b-224-pt_lr2e-5_bs16_node1_gpu8
+# MODEL_STEP=240000  # pretrain
 MODEL_NAME=2026-01-01/12-54-04_bridge_orig_spatialvla-4b-224-pt_lr2e-5_bs16_node1_gpu8
-MODEL_STEP=240000
+MODEL_STEP=250000  # real-world finetune
 
 CODE_DIR=/mnt/afs/fanxianzhe/spatialvla
 CKPT_DIR=/mnt/afs/fanxianzhe/spatialvla/outputs/spatialvla_4b_finetune

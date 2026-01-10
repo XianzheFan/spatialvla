@@ -220,7 +220,8 @@ class RLDSIterableDataset(IterableDataset):
         vla_data_config = VLADataConfig(
             exp_name="spatialvla_"+training_args.run_name.split("/")[-1],
             train_datasets=MixDatasetConfig(
-                datasets=["/mnt/project/depthvla/post-training"], datasets_type=["franka"], datasets_weight=["1"]
+                datasets=["/mnt/project/depthvla/condiment_cup_rlds"], datasets_type=["franka"], datasets_weight=["1"]
+                # datasets=["/mnt/project/depthvla/post-training"], datasets_type=["franka"], datasets_weight=["1"]
                 # datasets=["/mnt/project/simvla/data/vla_franka_front_side"], datasets_type=["rlds"], datasets_weight=["1"]
                 # datasets=["/mnt/project/simvla/data/deploy-data/front-depth-side-290cat-200w/graspsim_train"], datasets_type=["rlds"], datasets_weight=["1"]
             ),
@@ -245,8 +246,7 @@ class RLDSIterableDataset(IterableDataset):
             trans_noise=0.01,
             rot_noise=0.05,
             aug_img_config=AugImgConfig(
-                # brightness=0.2,  # pretrain
-                brightness=(0.8, 1.4),  # real-world finetune
+                brightness=0.2,  # pretrain
                 contrast=0.2,
                 saturation=0.2,
                 hue=0.05,
